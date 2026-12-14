@@ -152,6 +152,7 @@ class Application
     static void touchPopClip();
     static void handleTouch(bool down, float x, float y);
     inline static float touchStartX = 0, touchStartY = 0; // dónde empezó el toque en curso
+    inline static float touchVelY = 0; // px/s del dedo al soltar (para la inercia); válido en onTouchDrag(..., true)
 
     static std::string getTitle();
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "desliz.hpp"
 #include <borealis.hpp>
 #include <atomic>
 #include <functional>
@@ -42,11 +43,12 @@ class MarcoCompleto : public brls::AppletFrame
 // Táctil: arrastrar una grilla (lo que midió el último cuadro).
 struct ArrastreGrilla
 {
-    float fila = 0;   // alto de una fila con su separación
-    int filas  = 1;   // filas que caben
-    int inicio = -1;  // primera fila al empezar a arrastrar
-    // Mueve la primera fila según dy y deja la elegida a la vista (misma columna).
-    void arrastrar(float dy, bool fin, int total, int columnas, int& primeraFila, int& elegido);
+    Desliz d;  // en píxeles, con inercia al soltar
+    // Una vez por cuadro: devuelve cuánto va corrida la grilla (px). Mientras manda el
+    // dedo, la elegida se queda en lo que se ve (misma columna).
+    float paso(int total, int columnas, float fila, float vista, int& elegido);
+    void arrastrar(float dy, bool fin) { this->d.arrastrar(dy, fin); }
+    void arriba() { this->d.arriba(); }
 };
 
 // Juegos: grilla con el ícono que se ve hoy en el HOME.

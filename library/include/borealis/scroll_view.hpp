@@ -37,6 +37,8 @@ class ScrollView : public View
     unsigned bottomY = 0; // y + height
 
     float scrollY = 0.0f; // from 0.0f to 1.0f, in % of content view height
+    float flingVel = 0.0f; // px/s (táctil)
+    double flingT  = 0.0;
 
     bool updateScrollingOnNextLayout = false;
     bool updateScrollingOnNextFrame  = false;
@@ -64,6 +66,9 @@ class ScrollView : public View
     // Táctil (OQB)
     float getScrollY() { return this->scrollY; }
     void touchScrollTo(float start, float dy);
+    // Inercia al soltar: sigue de largo a vy px/s y frena sola.
+    void touchFling(float vy);
+    void touchStopFling() { this->flingVel = 0.0f; }
     View* getContentView();
 };
 

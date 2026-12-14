@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <borealis.hpp>
 #include <string>
 
@@ -585,6 +586,10 @@ void Application::handleTouch(bool down, float x, float y)
     static int hintKey        = -1;
     static unsigned long gen  = 0;
     const float holgura       = 18.0f; // px antes de que un toque pase a ser arrastre
+    // Velocidad del dedo (px/s), suavizada, para que la lista siga de largo al soltar.
+    static float vel = 0, prevY = 0;
+    static std::chrono::steady_clock::time_point prevT{}, movT{};
+    const auto ahora = std::chrono::steady_clock::now();
 
     if (down && !held)
     {
@@ -594,6 +599,9 @@ void Application::handleTouch(bool down, float x, float y)
         sy = ly = y;
         Application::touchStartX = x;
         Application::touchStartY = y;
+        vel   = 0;
+        prevY = y;
+        prevT = movT = ahora;
         scroll  = nullptr;
         target  = nullptr;
         hintKey = -1;
@@ -623,12 +631,27 @@ void Application::handleTouch(bool down, float x, float y)
             }
         }
         if (scroll)
+        {
+            scroll->touchStopFling();
             scrollStart = scroll->getScrollY();
+        }
         return;
     }
 
     if (down && held)
     {
+        {
+            const float dt = std::chrono::duration<float>(ahora - prevT).count();
+            if (dt > 0.001f)
+            {
+                const float v = (y - prevY) / dt;
+                vel           = vel * 0.4f + v * 0.6f;
+                if (y != prevY)
+                    movT = ahora;
+                prevY = y;
+                prevT = ahora;
+            }
+        }
         lx = x;
         ly = y;
         if (!valid || gen != View::touchViewsDestroyed)
@@ -656,7 +679,11 @@ void Application::handleTouch(bool down, float x, float y)
 
         if (dragging)
         {
-            if (!scroll && target)
+            // Si el dedo ya estaba quieto al soltar, no hay inercia.
+            Application::touchVelY = std::chrono::duration<float>(ahora - movT).count() > 0.08f ? 0.0f : vel;
+            if (scroll)
+                scroll->touchFling(Application::touchVelY);
+            else if (target)
                 target->onTouchDrag(lx - sx, ly - sy, true);
             return;
         }

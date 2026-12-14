@@ -384,31 +384,23 @@ bool mover(int& elegido, int total, int columnas, int dx, int dy)
     return true;
 }
 
-void ajustarScroll(int elegido, int columnas, int filasVisibles, int& primeraFila)
-{
-    const int fila = elegido / columnas;
-    if (fila < primeraFila) primeraFila = fila;
-    if (fila >= primeraFila + filasVisibles) primeraFila = fila - filasVisibles + 1;
-}
 
 }  // namespace
 
-void ArrastreGrilla::arrastrar(float dy, bool fin, int total, int columnas, int& primeraFila, int& elegido)
+float ArrastreGrilla::paso(int total, int columnas, float fila, float vista, int& elegido)
 {
-    if (fin)
-    {
-        this->inicio = -1;
-        return;
-    }
-    if (total <= 0 || columnas <= 0 || this->fila <= 0) return;
+    if (columnas <= 0 || fila <= 0) return 0.0f;
     const int filasTotal = (total + columnas - 1) / columnas;
-    if (this->inicio < 0) this->inicio = primeraFila;
-    const int primera = std::max(0, std::min(std::max(0, filasTotal - this->filas), this->inicio - (int)std::lround(dy / this->fila)));
-    primeraFila = primera;
-    // La elegida sigue a la vista: si no, ajustarScroll deshace el arrastre.
-    const int col = elegido % columnas;
-    const int f   = std::max(primera, std::min(std::min(filasTotal - 1, primera + this->filas - 1), elegido / columnas));
-    elegido       = std::min(total - 1, f * columnas + col);
+    const int fe         = total > 0 ? std::min(elegido, total - 1) / columnas : 0;
+    this->d.paso(filasTotal * fila - vista, fe * fila, (fe + 1) * fila, vista);
+    if (!this->d.libre() && total > 0)
+    {
+        const int pri = std::max(0, (int)std::ceil(this->d.limitada() / fila - 0.01f));
+        const int ult = std::min(filasTotal - 1, (int)std::floor((this->d.limitada() + vista) / fila + 0.01f) - 1);
+        const int f   = std::max(pri, std::min(std::max(pri, ult), fe));
+        elegido       = std::min(total - 1, f * columnas + elegido % columnas);
+    }
+    return this->d.pos;
 }
 
 // ------------------------------------------------------------- marcos -----
@@ -518,18 +510,21 @@ VistaJuegos::VistaJuegos()
     this->registerAction("", brls::Key::DRIGHT, [this] { return mover(this->elegido, (int)this->visibles().size(), this->columnas, 1, 0); }, true);
     this->registerAction("", brls::Key::L, [this] {
         this->filtro = (this->filtro + 4) % 5;
-        this->elegido = this->primeraFila = 0;
+        this->elegido = 0;
+        this->arrastre.arriba();
         return true;
     }, true);
     this->registerAction("Filtro", brls::Key::R, [this] {
         this->filtro = (this->filtro + 1) % 5;
-        this->elegido = this->primeraFila = 0;
+        this->elegido = 0;
+        this->arrastre.arriba();
         return true;
     });
     this->registerAction("Buscar", brls::Key::X, [this] {
         brls::Swkbd::openForText([this](std::string t) {
             this->busqueda = t;
-            this->elegido = this->primeraFila = 0;
+            this->elegido = 0;
+        this->arrastre.arriba();
         }, "Buscar entre tus juegos", "", 64, this->busqueda);
         return true;
     });
@@ -652,7 +647,8 @@ void VistaJuegos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
         nombres.push_back(std::string(FILTROS[i]) + " · " + std::to_string(cuenta[i]));
     ly = chips(this, vg, lx, ly, lw, nombres, this->filtro, ctx, [this](int i) {
         this->filtro  = i;
-        this->elegido = this->primeraFila = 0;
+        this->elegido = 0;
+        this->arrastre.arriba();
     });
 
     const auto v = this->visibles();
@@ -664,10 +660,8 @@ void VistaJuegos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
     const float tam = (lw - gap * (this->columnas - 1)) / this->columnas;
     const float alto = tam;
     const float fila = alto + 34.0f;
-    const int filasVisibles = std::max(1, (int)((y + height - 6.0f - ly) / fila));
-    ajustarScroll(this->elegido, this->columnas, filasVisibles, this->primeraFila);
-    this->arrastre.fila  = fila;
-    this->arrastre.filas = filasVisibles;
+    const float bajo = y + height - 6.0f;
+    const float off  = this->arrastre.paso((int)v.size(), this->columnas, fila, bajo - ly, this->elegido);
 
     if (v.empty())
     {
@@ -678,11 +672,12 @@ void VistaJuegos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
     nvgSave(vg);
     nvgScissor(vg, x, ly - 6, width, y + height - ly + 6);
     int cargadas = 0;
-    for (int k = this->primeraFila * this->columnas; k < (int)v.size() && k < (this->primeraFila + filasVisibles + 1) * this->columnas; ++k)
+    for (int k = std::max(0, (int)std::floor(off / fila)) * this->columnas; k < (int)v.size(); ++k)
     {
         Juego& j     = this->juegos[v[k]];
-        const int fi = k / this->columnas - this->primeraFila, co = k % this->columnas;
-        const float tx = lx + co * (tam + gap), ty = ly + fi * fila;
+        const int fi = k / this->columnas, co = k % this->columnas;
+        const float tx = lx + co * (tam + gap), ty = ly + fi * fila - off;
+        if (ty >= y + height) break;
         if (j.img < 0 && cargadas < 3)
         {
             auto datos = currentIconJpeg(j.tid);
@@ -690,7 +685,7 @@ void VistaJuegos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
             ++cargadas;
         }
         // Tocar un juego lo elige y lo abre.
-        this->touchZone(tx, ty, tam, std::min(fila, y + height - ty), [this, k] {
+        Desliz::zona(this, tx, ty, tam, fila, ly - 6.0f, y + height, [this, k] {
             this->elegido = k;
             pulsar(brls::Key::A);
         });
@@ -727,12 +722,14 @@ VistaIconos::VistaIconos(const std::string& tid, const std::string& nombre)
     this->registerAction("", brls::Key::DRIGHT, [this, total] { mover(this->elegido, total(), this->columnas, 1, 0); return true; }, true);
     this->registerAction("", brls::Key::L, [this] {
         this->forma   = (this->forma + 2) % 3;
-        this->elegido = this->primeraFila = 0;
+        this->elegido = 0;
+        this->arrastre.arriba();
         return true;
     }, true);
     this->registerAction("Forma", brls::Key::R, [this] {
         this->forma   = (this->forma + 1) % 3;
-        this->elegido = this->primeraFila = 0;
+        this->elegido = 0;
+        this->arrastre.arriba();
         return true;
     });
     this->registerAction("Buscar otro nombre", brls::Key::X, [this] {
@@ -803,7 +800,8 @@ void VistaIconos::buscar()
         this->busqueda->res.clear();
     }
     this->liberarPrevias(vg);
-    this->elegido = this->primeraFila = 0;
+    this->elegido = 0;
+        this->arrastre.arriba();
 
     auto b        = std::make_shared<Busqueda>();
     this->busqueda = b;
@@ -1064,7 +1062,8 @@ void VistaIconos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
         for (int i = 0; i < 3; ++i) nombresChips.push_back(FORMAS[i] + " · " + std::to_string(n[i]));
         ly = chips(this, vg, lx, ly, lw, nombresChips, this->forma, ctx, [this](int i) {
             this->forma   = i;
-            this->elegido = this->primeraFila = 0;
+            this->elegido = 0;
+        this->arrastre.arriba();
         });
     }
     if (b.fase == 1 && vis.empty() && !b.res.empty())
@@ -1087,16 +1086,14 @@ void VistaIconos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
     const float gap = 14.0f;
     const float tam = (lw - gap * (this->columnas - 1)) / this->columnas;
     const float alto = vertical ? tam * 1.5f : tam;
-    const int filasVisibles = std::max(1, (int)((y + height - 6.0f - ly) / (alto + gap)));
     if (this->elegido >= (int)vis.size()) this->elegido = std::max(0, (int)vis.size() - 1);
-    ajustarScroll(this->elegido, this->columnas, filasVisibles, this->primeraFila);
-    this->arrastre.fila  = alto + gap;
-    this->arrastre.filas = filasVisibles;
+    const float off = this->arrastre.paso((int)vis.size(), this->columnas, alto + gap, y + height - 6.0f - ly, this->elegido);
     nvgSave(vg);
     nvgScissor(vg, x, ly - 6, lw + 60.0f, y + height - ly + 6);
     int cargadas = 0;
-    for (int k = this->primeraFila * this->columnas; k < (int)vis.size() && k < (this->primeraFila + filasVisibles + 1) * this->columnas; ++k)
+    for (int k = std::max(0, (int)std::floor(off / (alto + gap))) * this->columnas; k < (int)vis.size(); ++k)
     {
+        if (ly + (k / this->columnas) * (alto + gap) - off >= y + height) break;
         Resultado& r = b.res[vis[k]];
         if (r.img < 0 && r.listo && cargadas < 2)
         {
@@ -1104,16 +1101,14 @@ void VistaIconos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
             if (r.img <= 0) r.img = 0;
             ++cargadas;
         }
-        const int fi = k / this->columnas - this->primeraFila, co = k % this->columnas;
+        const int fi = k / this->columnas, co = k % this->columnas;
+        const float fy = ly + fi * (alto + gap) - off;
         // Tocar un ícono lo elige (se ve a la derecha); tocarlo otra vez lo pone.
-        {
-            const float zy = ly + fi * (alto + gap);
-            this->touchZone(lx + co * (tam + gap), zy, tam, std::min(alto, y + height - zy), [this, k] {
-                if (this->elegido == k) pulsar(brls::Key::A);
-                else this->elegido = k;
-            });
-        }
-        loseta(this, vg, lx + co * (tam + gap), ly + fi * (alto + gap), tam, alto, r.img, "", k == this->elegido, this->isFocused(), ctx, 1.0f, true);
+        Desliz::zona(this, lx + co * (tam + gap), fy, tam, alto, ly - 6.0f, y + height, [this, k] {
+            if (this->elegido == k) pulsar(brls::Key::A);
+            else this->elegido = k;
+        });
+        loseta(this, vg, lx + co * (tam + gap), fy, tam, alto, r.img, "", k == this->elegido, this->isFocused(), ctx, 1.0f, true);
     }
     nvgRestore(vg);
 
@@ -1537,29 +1532,19 @@ bool VistaRecorte::onTouchDrag(float dx, float dy, bool fin)
 
 bool VistaJuegos::onTouchDrag(float dx, float dy, bool fin)
 {
-    this->arrastre.arrastrar(dy, fin, (int)this->visibles().size(), this->columnas, this->primeraFila, this->elegido);
+    this->arrastre.arrastrar(dy, fin);
     return true;
 }
 
 bool VistaIconos::onTouchDrag(float dx, float dy, bool fin)
 {
-    int total = 0;
-    {
-        std::lock_guard<std::mutex> l(this->busqueda->m);
-        total = (int)this->visibles().size();
-    }
-    this->arrastre.arrastrar(dy, fin, total, this->columnas, this->primeraFila, this->elegido);
+    this->arrastre.arrastrar(dy, fin);
     return true;
 }
 
 bool VistaLote::onTouchDrag(float dx, float dy, bool fin)
 {
-    int total = 0;
-    {
-        std::lock_guard<std::mutex> l(this->st->m);
-        total = (int)this->st->props.size();
-    }
-    this->arrastre.arrastrar(dy, fin, total, this->columnas, this->primeraFila, this->elegido);
+    this->arrastre.arrastrar(dy, fin);
     return true;
 }
 
@@ -1807,7 +1792,8 @@ void VistaLote::buscar()
     }
     auto s   = std::make_shared<Estado>();
     this->st = s;
-    this->elegido = this->primeraFila = 0;
+    this->elegido = 0;
+        this->arrastre.arriba();
     for (auto& g : installedGames())
     {
         const std::string tid = g["tid"].get<std::string>();
@@ -1914,20 +1900,19 @@ void VistaLote::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned heig
     const float alto = vertical ? tam * 1.5f : tam;
     const float fila = alto + 30.0f;
     const float abajo = 70.0f;
-    const int filasVisibles = std::max(1, (int)((y + height - abajo - ly) / fila));
+    const float vistaLote = std::max(fila, y + height - abajo - ly);
     if (this->elegido >= (int)s->props.size()) this->elegido = std::max(0, (int)s->props.size() - 1);
-    ajustarScroll(this->elegido, this->columnas, filasVisibles, this->primeraFila);
-    this->arrastre.fila  = fila;
-    this->arrastre.filas = filasVisibles;
+    const float off = this->arrastre.paso((int)s->props.size(), this->columnas, fila, vistaLote, this->elegido);
 
     if (s->props.empty())
         texto(this, vg, lx, ly + 10, "Todos tus juegos ya tienen un ícono propio.", 18.0f, ctx->theme->descriptionColor);
 
     nvgSave(vg);
-    nvgScissor(vg, x, ly - 6, width, filasVisibles * fila + 6);
+    nvgScissor(vg, x, ly - 6, width, vistaLote + 6);
     int cargadas = 0;
-    for (int k = this->primeraFila * this->columnas; k < (int)s->props.size() && k < (this->primeraFila + filasVisibles) * this->columnas; ++k)
+    for (int k = std::max(0, (int)std::floor(off / fila)) * this->columnas; k < (int)s->props.size(); ++k)
     {
+        if (ly + (k / this->columnas) * fila - off >= ly + vistaLote) break;
         Propuesta& p = s->props[k];
         if (p.img < 0 && p.estado == 1 && cargadas < 2)
         {
@@ -1935,10 +1920,10 @@ void VistaLote::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned heig
             if (p.img <= 0) p.img = 0;
             ++cargadas;
         }
-        const int fi = k / this->columnas - this->primeraFila, co = k % this->columnas;
-        const float tx = lx + co * (tam + gap), ty = ly + fi * fila;
+        const int fi = k / this->columnas, co = k % this->columnas;
+        const float tx = lx + co * (tam + gap), ty = ly + fi * fila - off;
         // Tocar uno lo elige y lo quita o lo deja (X); Aplicar va con A.
-        this->touchZone(tx, ty, tam, fila, [this, k] {
+        Desliz::zona(this, tx, ty, tam, fila, ly - 6.0f, ly + vistaLote, [this, k] {
             this->elegido = k;
             pulsar(brls::Key::X);
         });

@@ -19,6 +19,8 @@
 #include <math.h>
 
 #include <borealis/application.hpp>
+#include <algorithm>
+#include <chrono>
 #include <borealis/scroll_view.hpp>
 
 namespace brls
@@ -32,6 +34,22 @@ void ScrollView::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned hei
     // Update scrolling if needed - try until it works
     if (this->updateScrollingOnNextFrame && this->updateScrolling(false))
         this->updateScrollingOnNextFrame = false;
+
+    // Táctil: inercia después de soltar.
+    if (this->flingVel != 0.0f)
+    {
+        const double ahora = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const float dt     = std::min(0.05f, (float)(ahora - this->flingT));
+        this->flingT       = ahora;
+        float contentHeight = (float)this->contentView->getHeight();
+        float maximo        = contentHeight > (float)this->height ? (contentHeight - (float)this->height) / contentHeight : 0.0f;
+        float nuevo         = this->scrollY - this->flingVel * dt / std::max(1.0f, contentHeight);
+        this->flingVel *= expf(-3.2f * dt);
+        if (nuevo <= 0.0f || nuevo >= maximo || fabsf(this->flingVel) < 40.0f)
+            this->flingVel = 0.0f;
+        nuevo = std::clamp(nuevo, 0.0f, maximo);
+        this->startScrolling(false, nuevo);
+    }
 
     // Enable scissoring
     nvgSave(vg);
@@ -220,6 +238,12 @@ void ScrollView::touchScrollTo(float start, float dy)
     this->startScrolling(false, nuevo);
 }
 
+void ScrollView::touchFling(float vy)
+{
+    this->flingVel = fabsf(vy) < 120.0f ? 0.0f : std::clamp(vy, -6000.0f, 6000.0f);
+    this->flingT   = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 void ScrollView::scrollAnimationTick()
 {
     this->invalidate();
@@ -237,6 +261,8 @@ void ScrollView::onChildFocusGained(View* child)
         return;
 
     // Start scrolling (no si el foco vino de un toque: lo tocado ya está a la vista)
+    if (!Application::isFocusFromTouch())
+        this->flingVel = 0.0f; // con el mando, se corta la inercia
     if (!Application::isFocusFromTouch())
         this->updateScrolling(true);
 
