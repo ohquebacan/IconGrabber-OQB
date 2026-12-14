@@ -144,6 +144,15 @@ class Application
 
     static View* getCurrentFocus();
 
+    // Táctil (OQB)
+    static bool isTouchRecording() { return touchRecording; }
+    static bool isFocusFromTouch() { return focusFromTouch; }
+    static void touchRecord(View* view, float x, float y, float w, float h, int key = -1, bool scroll = false);
+    static void touchPushClip(float x, float y, float w, float h);
+    static void touchPopClip();
+    static void handleTouch(bool down, float x, float y);
+    inline static float touchStartX = 0, touchStartY = 0; // dónde empezó el toque en curso
+
     static std::string getTitle();
 
     /**
@@ -153,6 +162,20 @@ class Application
     static void cleanupNvgGlState();
 
   private:
+    struct TouchRect
+    {
+        View* view;
+        float x, y, w, h;
+        int key;
+        bool scroll;
+    };
+    inline static std::vector<TouchRect> touchRects, touchRectsNext;
+    inline static std::vector<TouchRect> touchClips;
+    inline static View* touchTop          = nullptr;
+    inline static unsigned long touchGen  = 0;
+    inline static bool touchRecording     = false;
+    inline static bool focusFromTouch     = false;
+
     inline static GLFWwindow* window;
     inline static NVGcontext* vg;
 

@@ -39,6 +39,16 @@ class MarcoCompleto : public brls::AppletFrame
     void layout(NVGcontext* vg, brls::Style* style, brls::FontStash* stash) override;
 };
 
+// Táctil: arrastrar una grilla (lo que midió el último cuadro).
+struct ArrastreGrilla
+{
+    float fila = 0;   // alto de una fila con su separación
+    int filas  = 1;   // filas que caben
+    int inicio = -1;  // primera fila al empezar a arrastrar
+    // Mueve la primera fila según dy y deja la elegida a la vista (misma columna).
+    void arrastrar(float dy, bool fin, int total, int columnas, int& primeraFila, int& elegido);
+};
+
 // Juegos: grilla con el ícono que se ve hoy en el HOME.
 class VistaJuegos : public brls::View
 {
@@ -49,8 +59,10 @@ class VistaJuegos : public brls::View
     void layout(NVGcontext* vg, brls::Style* style, brls::FontStash* stash) override {}
     brls::View* getDefaultFocus() override { return this; }
     void recargar();
+    bool onTouchDrag(float dx, float dy, bool fin) override;
 
   private:
+    ArrastreGrilla arrastre;
     struct Juego
     {
         std::string tid, nombre;
@@ -77,6 +89,7 @@ class VistaIconos : public brls::View
     void draw(NVGcontext* vg, int x, int y, unsigned width, unsigned height, brls::Style* style, brls::FrameContext* ctx) override;
     void layout(NVGcontext* vg, brls::Style* style, brls::FontStash* stash) override {}
     brls::View* getDefaultFocus() override { return this; }
+    bool onTouchDrag(float dx, float dy, bool fin) override;
 
     struct Resultado
     {
@@ -109,6 +122,7 @@ class VistaIconos : public brls::View
     int chip = 0;   // estilo (o «De la SD»), se cambia en Más opciones
     int forma = 0;  // 0 cuadrados, 1 verticales, 2 todos (L/R)
     int elegido = 0, primeraFila = 0, columnas = 5;
+    ArrastreGrilla arrastre;
     std::vector<int> visibles();  // con el candado de la búsqueda tomado
     std::shared_ptr<Busqueda> busqueda;
     std::shared_ptr<Aplicando> aplicando;
@@ -130,6 +144,7 @@ class VistaRecorte : public brls::View
     void draw(NVGcontext* vg, int x, int y, unsigned width, unsigned height, brls::Style* style, brls::FrameContext* ctx) override;
     void layout(NVGcontext* vg, brls::Style* style, brls::FontStash* stash) override {}
     brls::View* getDefaultFocus() override { return this; }
+    bool onTouchDrag(float dx, float dy, bool fin) override;
 
     struct Aplicando
     {
@@ -147,6 +162,8 @@ class VistaRecorte : public brls::View
     int img = -1, previaGrande = -1, previaChica = -1;
     bool sucio = true;
     std::shared_ptr<Aplicando> aplicando;
+    // Táctil: arrastrar el área; cuánto se puede mover en pantalla (px) y desde dónde.
+    float libreX = 0, libreY = 0, inicioX = -1, inicioY = -1;
 
     void region(int& rx, int& ry, int& rw, int& rh) const;
     std::vector<unsigned char> recorte(int& w, int& h) const;
@@ -178,6 +195,7 @@ class VistaLote : public brls::View
     void draw(NVGcontext* vg, int x, int y, unsigned width, unsigned height, brls::Style* style, brls::FrameContext* ctx) override;
     void layout(NVGcontext* vg, brls::Style* style, brls::FontStash* stash) override {}
     brls::View* getDefaultFocus() override { return this; }
+    bool onTouchDrag(float dx, float dy, bool fin) override;
 
     struct Propuesta
     {
@@ -200,6 +218,7 @@ class VistaLote : public brls::View
 
   private:
     int estilo = 0, forma = 0, elegido = 0, primeraFila = 0, columnas = 8;
+    ArrastreGrilla arrastre;
     std::shared_ptr<Estado> st;
     bool avisado = false;
     void buscar();

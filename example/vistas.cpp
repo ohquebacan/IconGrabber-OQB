@@ -178,7 +178,8 @@ void texto(brls::View* v, NVGcontext* vg, float x, float y, const std::string& t
 }
 
 // Chips en una o varias filas; devuelve dónde sigue lo de abajo.
-float chips(brls::View* v, NVGcontext* vg, float x, float y, float ancho, const std::vector<std::string>& lista, int sel, brls::FrameContext* ctx)
+// alTocar: tocar una pastilla la elige (táctil).
+float chips(brls::View* v, NVGcontext* vg, float x, float y, float ancho, const std::vector<std::string>& lista, int sel, brls::FrameContext* ctx, std::function<void(int)> alTocar = nullptr)
 {
     float cx = x;
     nvgFontSize(vg, 15.0f);
@@ -190,6 +191,7 @@ float chips(brls::View* v, NVGcontext* vg, float x, float y, float ancho, const 
             cx = x;
             y += 40.0f;
         }
+        if (alTocar) v->touchZone(cx, y, w, 32.0f, [alTocar, i] { alTocar(i); });
         nvgBeginPath(vg);
         nvgRoundedRect(vg, cx, y, w, 32.0f, 16.0f);
         if (i == sel)
@@ -274,8 +276,36 @@ void pastilla(brls::View* v, NVGcontext* vg, float derecha, float y, const std::
     texto(v, vg, derecha - w / 2, y + 12.0f, t, 12.0f, letras[tono], NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
 }
 
+// Táctil: como si se pulsara ese botón en el mando (lo recibe la vista con el foco).
+void pulsar(brls::Key k)
+{
+    brls::Application::onGamepadButtonPressed((char)k, false);
+}
+
+// La tecla del glifo de la consola con que empieza un texto (A si no hay).
+brls::Key teclaDeGlifo(const std::string& t)
+{
+    if (t.size() >= 3 && (unsigned char)t[0] == 0xEE && (unsigned char)t[1] == 0x83)
+    {
+        switch ((unsigned char)t[2])
+        {
+            case 0xA1: return brls::Key::B;
+            case 0xA2: return brls::Key::X;
+            case 0xA3: return brls::Key::Y;
+            case 0xA4: return brls::Key::L;
+            case 0xA5: return brls::Key::R;
+            case 0xAF: return brls::Key::PLUS;
+            case 0xB0: return brls::Key::MINUS;
+            default: break;
+        }
+    }
+    return brls::Key::A;
+}
+
 void boton(brls::View* v, NVGcontext* vg, float x, float y, float w, float h, const std::string& t, bool principal, brls::FrameContext* ctx)
 {
+    const brls::Key k = teclaDeGlifo(t);
+    v->touchZone(x, y, w, h, [k] { pulsar(k); });
     nvgBeginPath(vg);
     nvgRoundedRect(vg, x, y, w, h, 12.0f);
     nvgFillColor(vg, al(v, principal ? oqb::esmeralda() : oqb::velo(18)));
@@ -362,6 +392,24 @@ void ajustarScroll(int elegido, int columnas, int filasVisibles, int& primeraFil
 }
 
 }  // namespace
+
+void ArrastreGrilla::arrastrar(float dy, bool fin, int total, int columnas, int& primeraFila, int& elegido)
+{
+    if (fin)
+    {
+        this->inicio = -1;
+        return;
+    }
+    if (total <= 0 || columnas <= 0 || this->fila <= 0) return;
+    const int filasTotal = (total + columnas - 1) / columnas;
+    if (this->inicio < 0) this->inicio = primeraFila;
+    const int primera = std::max(0, std::min(std::max(0, filasTotal - this->filas), this->inicio - (int)std::lround(dy / this->fila)));
+    primeraFila = primera;
+    // La elegida sigue a la vista: si no, ajustarScroll deshace el arrastre.
+    const int col = elegido % columnas;
+    const int f   = std::max(primera, std::min(std::min(filasTotal - 1, primera + this->filas - 1), elegido / columnas));
+    elegido       = std::min(total - 1, f * columnas + col);
+}
 
 // ------------------------------------------------------------- marcos -----
 
@@ -570,6 +618,7 @@ void VistaJuegos::abrir()
 void VistaJuegos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned height, brls::Style* style, brls::FrameContext* ctx)
 {
     if (g_genIconos.load() != this->gen) this->recargar();
+    this->touchZones.clear();
 
     const float lx = x + 36.0f, lw = width - 72.0f;
     float ly       = y + 30.0f;
@@ -579,6 +628,7 @@ void VistaJuegos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
     {
         nvgFontSize(vg, 40.0f);
         const float bx = lx + 190.0f, bw = lx + lw - bx;
+        this->touchZone(bx, ly - 2, bw, 44.0f, [] { pulsar(brls::Key::X); });  // tocar el buscador = X
         nvgBeginPath(vg);
         nvgRoundedRect(vg, bx, ly - 2, bw, 44.0f, 12.0f);
         nvgStrokeColor(vg, this->a(ctx->theme->sidebarSeparatorColor));
@@ -600,7 +650,10 @@ void VistaJuegos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
     std::vector<std::string> nombres;
     for (int i = 0; i < 5; ++i)
         nombres.push_back(std::string(FILTROS[i]) + " · " + std::to_string(cuenta[i]));
-    ly = chips(this, vg, lx, ly, lw, nombres, this->filtro, ctx);
+    ly = chips(this, vg, lx, ly, lw, nombres, this->filtro, ctx, [this](int i) {
+        this->filtro  = i;
+        this->elegido = this->primeraFila = 0;
+    });
 
     const auto v = this->visibles();
     if (this->elegido >= (int)v.size()) this->elegido = std::max(0, (int)v.size() - 1);
@@ -613,6 +666,8 @@ void VistaJuegos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
     const float fila = alto + 34.0f;
     const int filasVisibles = std::max(1, (int)((y + height - 6.0f - ly) / fila));
     ajustarScroll(this->elegido, this->columnas, filasVisibles, this->primeraFila);
+    this->arrastre.fila  = fila;
+    this->arrastre.filas = filasVisibles;
 
     if (v.empty())
     {
@@ -634,6 +689,11 @@ void VistaJuegos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
             j.img      = imagenDeBytes(vg, datos);
             ++cargadas;
         }
+        // Tocar un juego lo elige y lo abre.
+        this->touchZone(tx, ty, tam, std::min(fila, y + height - ty), [this, k] {
+            this->elegido = k;
+            pulsar(brls::Key::A);
+        });
         loseta(this, vg, tx, ty, tam, alto, j.img, j.nombre, k == this->elegido, this->isFocused(), ctx, j.archivado ? 0.55f : 1.0f);
         if (j.estado == 1) pastilla(this, vg, tx + tam - 6, ty + 6, "Propio", 1);
         else if (j.estado == 2) pastilla(this, vg, tx + tam - 6, ty + 6, "No se aplica", 2);
@@ -960,6 +1020,7 @@ void VistaIconos::opciones()
 
 void VistaIconos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned height, brls::Style* style, brls::FrameContext* ctx)
 {
+    this->touchZones.clear();
     // Terminó de poner el ícono: aviso y, si se pidió, el ajuste del recorte.
     if (this->aplicando && this->aplicando->fase == 2)
     {
@@ -1001,7 +1062,10 @@ void VistaIconos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
         }
         std::vector<std::string> nombresChips;
         for (int i = 0; i < 3; ++i) nombresChips.push_back(FORMAS[i] + " · " + std::to_string(n[i]));
-        ly = chips(this, vg, lx, ly, lw, nombresChips, this->forma, ctx);
+        ly = chips(this, vg, lx, ly, lw, nombresChips, this->forma, ctx, [this](int i) {
+            this->forma   = i;
+            this->elegido = this->primeraFila = 0;
+        });
     }
     if (b.fase == 1 && vis.empty() && !b.res.empty())
     {
@@ -1026,6 +1090,8 @@ void VistaIconos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
     const int filasVisibles = std::max(1, (int)((y + height - 6.0f - ly) / (alto + gap)));
     if (this->elegido >= (int)vis.size()) this->elegido = std::max(0, (int)vis.size() - 1);
     ajustarScroll(this->elegido, this->columnas, filasVisibles, this->primeraFila);
+    this->arrastre.fila  = alto + gap;
+    this->arrastre.filas = filasVisibles;
     nvgSave(vg);
     nvgScissor(vg, x, ly - 6, lw + 60.0f, y + height - ly + 6);
     int cargadas = 0;
@@ -1039,6 +1105,14 @@ void VistaIconos::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned he
             ++cargadas;
         }
         const int fi = k / this->columnas - this->primeraFila, co = k % this->columnas;
+        // Tocar un ícono lo elige (se ve a la derecha); tocarlo otra vez lo pone.
+        {
+            const float zy = ly + fi * (alto + gap);
+            this->touchZone(lx + co * (tam + gap), zy, tam, std::min(alto, y + height - zy), [this, k] {
+                if (this->elegido == k) pulsar(brls::Key::A);
+                else this->elegido = k;
+            });
+        }
         loseta(this, vg, lx + co * (tam + gap), ly + fi * (alto + gap), tam, alto, r.img, "", k == this->elegido, this->isFocused(), ctx, 1.0f, true);
     }
     nvgRestore(vg);
@@ -1309,6 +1383,7 @@ void VistaRecorte::aplicar()
 
 void VistaRecorte::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned height, brls::Style* style, brls::FrameContext* ctx)
 {
+    this->touchZones.clear();
     if (this->aplicando && this->aplicando->fase == 2)
     {
         auto ap = this->aplicando;
@@ -1332,7 +1407,10 @@ void VistaRecorte::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned h
     nvgFontSize(vg, 16.0f);
     texto(this, vg, lx, ly, cortar(vg, this->nombre + " · L/R cambia el modo", lw), 16.0f, ctx->theme->descriptionColor);
     ly += 34.0f;
-    ly = chips(this, vg, lx, ly, lw, MODOS, this->modo, ctx);
+    ly = chips(this, vg, lx, ly, lw, MODOS, this->modo, ctx, [this](int i) {
+        this->modo  = i;
+        this->sucio = true;
+    });
 
     if (this->rgb.empty())
     {
@@ -1360,6 +1438,8 @@ void VistaRecorte::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned h
     int rx, ry, rw, rh;
     this->region(rx, ry, rw, rh);
     const float ax = ix + rx * esc, ay = iy + ry * esc, aw = rw * esc, ah = rh * esc;
+    this->libreX = iw - aw;  // táctil: cuánto se puede mover el área
+    this->libreY = ih - ah;
     nvgFillColor(vg, this->a(nvgRGBA(0, 0, 0, 160)));
     nvgBeginPath(vg);
     nvgRect(vg, ix, iy, iw, ay - iy);
@@ -1434,6 +1514,53 @@ void VistaRecorte::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned h
     }
     else
         boton(this, vg, px0, by, pw, bh, "\uE0E0 Poner así", true, ctx);
+}
+
+bool VistaRecorte::onTouchDrag(float dx, float dy, bool fin)
+{
+    if (fin)
+    {
+        this->inicioX = this->inicioY = -1;
+        this->sucio   = true;  // la vista previa se rehace al soltar
+        return true;
+    }
+    if (this->modo == 1 || this->modo == 2) return true;  // usan la imagen entera
+    if (this->inicioX < 0)
+    {
+        this->inicioX = this->px;
+        this->inicioY = this->py;
+    }
+    if (this->libreX > 1) this->px = std::max(0.0f, std::min(1.0f, this->inicioX + dx / this->libreX));
+    if (this->libreY > 1) this->py = std::max(0.0f, std::min(1.0f, this->inicioY + dy / this->libreY));
+    return true;
+}
+
+bool VistaJuegos::onTouchDrag(float dx, float dy, bool fin)
+{
+    this->arrastre.arrastrar(dy, fin, (int)this->visibles().size(), this->columnas, this->primeraFila, this->elegido);
+    return true;
+}
+
+bool VistaIconos::onTouchDrag(float dx, float dy, bool fin)
+{
+    int total = 0;
+    {
+        std::lock_guard<std::mutex> l(this->busqueda->m);
+        total = (int)this->visibles().size();
+    }
+    this->arrastre.arrastrar(dy, fin, total, this->columnas, this->primeraFila, this->elegido);
+    return true;
+}
+
+bool VistaLote::onTouchDrag(float dx, float dy, bool fin)
+{
+    int total = 0;
+    {
+        std::lock_guard<std::mutex> l(this->st->m);
+        total = (int)this->st->props.size();
+    }
+    this->arrastre.arrastrar(dy, fin, total, this->columnas, this->primeraFila, this->elegido);
+    return true;
 }
 
 // --------------------------------------------------------------- tema -----
@@ -1532,6 +1659,7 @@ void VistaTema::elegir(int cual)
 
 void VistaTema::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned height, brls::Style* style, brls::FrameContext* ctx)
 {
+    this->touchZones.clear();
     const float lx = x + 36.0f, lw = width - 72.0f;
     float ly       = y + 30.0f;
     titulo(this, vg, lx, ly, "Tema", ctx);
@@ -1551,6 +1679,10 @@ void VistaTema::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned heig
     for (int i = 0; i < 3; ++i)
     {
         const float cy = ly + i * (ch + gapC);
+        this->touchZone(lx, cy, lw, ch, [this, i] {  // tocar un tema lo elige y lo usa
+            this->elegido = i;
+            pulsar(brls::Key::A);
+        });
         nvgBeginPath(vg);
         nvgRoundedRect(vg, lx, cy, lw, ch, 18.0f);
         nvgFillColor(vg, this->a(oqb::velo(i == enUso ? 14 : 8)));
@@ -1761,6 +1893,7 @@ void VistaLote::aplicar()
 
 void VistaLote::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned height, brls::Style* style, brls::FrameContext* ctx)
 {
+    this->touchZones.clear();
     auto s         = this->st;
     const float lx = x + 36.0f, lw = width - 72.0f;
     float ly       = y + 30.0f;
@@ -1768,7 +1901,11 @@ void VistaLote::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned heig
     ly += 52.0f;
     texto(this, vg, lx, ly, "El más votado de SteamGridDB para cada juego que tiene su ícono original. X quita o deja uno; los tuyos no se tocan.", 16.0f, ctx->theme->descriptionColor);
     ly += 34.0f;
-    ly = chips(this, vg, lx, ly, lw, FORMAS, this->forma, ctx);
+    ly = chips(this, vg, lx, ly, lw, FORMAS, this->forma, ctx, [this](int i) {
+        if (this->st->fase >= 2 || this->forma == i) return;
+        this->forma = i;
+        this->buscar();
+    });
 
     std::lock_guard<std::mutex> l(s->m);
     const bool vertical = esTemaVertical();
@@ -1780,6 +1917,8 @@ void VistaLote::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned heig
     const int filasVisibles = std::max(1, (int)((y + height - abajo - ly) / fila));
     if (this->elegido >= (int)s->props.size()) this->elegido = std::max(0, (int)s->props.size() - 1);
     ajustarScroll(this->elegido, this->columnas, filasVisibles, this->primeraFila);
+    this->arrastre.fila  = fila;
+    this->arrastre.filas = filasVisibles;
 
     if (s->props.empty())
         texto(this, vg, lx, ly + 10, "Todos tus juegos ya tienen un ícono propio.", 18.0f, ctx->theme->descriptionColor);
@@ -1798,6 +1937,11 @@ void VistaLote::draw(NVGcontext* vg, int x, int y, unsigned width, unsigned heig
         }
         const int fi = k / this->columnas - this->primeraFila, co = k % this->columnas;
         const float tx = lx + co * (tam + gap), ty = ly + fi * fila;
+        // Tocar uno lo elige y lo quita o lo deja (X); Aplicar va con A.
+        this->touchZone(tx, ty, tam, fila, [this, k] {
+            this->elegido = k;
+            pulsar(brls::Key::X);
+        });
         loseta(this, vg, tx, ty, tam, alto, p.img > 0 ? p.img : 0, p.nombre, k == this->elegido, this->isFocused(), ctx, p.incluido ? 1.0f : 0.3f, true);
         if (p.estado == 2) pastilla(this, vg, tx + tam - 4, ty + 4, "Sin ícono", 0);
         else if (!p.incluido) pastilla(this, vg, tx + tam - 4, ty + 4, "Se deja", 0);

@@ -129,6 +129,7 @@ void Hint::rebuildHints()
         std::string hintText = Hint::getKeyIcon(action.key) + "  " + action.hintText;
 
         Label* label = new Label(LabelStyle::HINT, hintText);
+        label->touchKey = static_cast<int>(action.key);
         this->addView(label);
     }
 }

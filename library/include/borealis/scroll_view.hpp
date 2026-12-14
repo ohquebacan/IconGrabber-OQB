@@ -60,6 +60,10 @@ class ScrollView : public View
     void onWindowSizeChanged() override;
 
     void setContentView(View* view);
+
+    // Táctil (OQB)
+    float getScrollY() { return this->scrollY; }
+    void touchScrollTo(float start, float dy);
     View* getContentView();
 };
 

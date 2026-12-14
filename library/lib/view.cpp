@@ -100,6 +100,15 @@ void View::frame(FrameContext* ctx)
             nvgIntersectScissor(ctx->vg, x, y, this->width, this->height * this->collapseState);
         }
 
+        // Táctil: antes de dibujar, para que las vistas de adentro queden después (encima)
+        if (Application::isTouchRecording() && this->collapseState >= 1.0f)
+        {
+            if (this->touchKey >= 0)
+                Application::touchRecord(this, this->x, this->y, this->width, this->height, this->touchKey);
+            else if (this->getDefaultFocus() == this)
+                Application::touchRecord(this, this->x, this->y, this->width, this->height);
+        }
+
         // Draw the view
         this->draw(ctx->vg, this->x, this->y, this->width, this->height, style, ctx);
 
@@ -446,7 +455,10 @@ void View::onFocusGained()
 
     Style* style = Application::getStyle();
 
-    menu_animation_ctx_tag tag = (uintptr_t)this->highlightAlpha;
+    // La etiqueta es la direccion (no el valor): asi la animacion de marcar y la
+    // de desmarcar se cancelan entre si y el destructor las encuentra.
+    menu_animation_ctx_tag tag = (uintptr_t) & this->highlightAlpha;
+    menu_animation_kill_by_tag(&tag);
 
     menu_animation_ctx_entry_t entry;
     entry.cb           = [](void* userdata) {};
@@ -480,7 +492,10 @@ void View::onFocusLost()
 
     Style* style = Application::getStyle();
 
-    menu_animation_ctx_tag tag = (uintptr_t)this->highlightAlpha;
+    // La etiqueta es la direccion (no el valor): asi la animacion de marcar y la
+    // de desmarcar se cancelan entre si y el destructor las encuentra.
+    menu_animation_ctx_tag tag = (uintptr_t) & this->highlightAlpha;
+    menu_animation_kill_by_tag(&tag);
 
     menu_animation_ctx_entry_t entry;
     entry.cb           = [](void* userdata) {};
@@ -598,6 +613,8 @@ void View::overrideThemeVariant(Theme* theme)
 
 View::~View()
 {
+    View::touchViewsDestroyed++;
+
     menu_animation_ctx_tag alphaTag = (uintptr_t) & this->alpha;
     menu_animation_kill_by_tag(&alphaTag);
 

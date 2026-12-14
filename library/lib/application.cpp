@@ -18,6 +18,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -408,6 +409,23 @@ bool Application::mainLoop()
 
     Application::oldGamepad = Application::gamepad;
 
+#ifdef __SWITCH__
+    // Táctil (solo en modo portátil hay pantalla táctil)
+    {
+        static bool tactilListo = false;
+        if (!tactilListo)
+        {
+            hidInitializeTouchScreen();
+            tactilListo = true;
+        }
+        HidTouchScreenState tactil = {};
+        bool tocando = hidGetTouchScreenStates(&tactil, 1) > 0 && tactil.count > 0;
+        if (anyButtonPressed)
+            tocando = false; // con un botón apretado manda el mando
+        Application::handleTouch(tocando, tocando ? (float)tactil.touches[0].x : 0.0f, tocando ? (float)tactil.touches[0].y : 0.0f);
+    }
+#endif
+
     // Handle window size changes
     GLint viewport[4];
     glGetIntegerv(GL_VIEWPORT, viewport);
@@ -521,6 +539,149 @@ void Application::onGamepadButtonPressed(char button, bool repeating)
     }
 }
 
+static void touchRecortar(float& x, float& y, float& w, float& h, float cx, float cy, float cw, float ch)
+{
+    float x2 = std::min(x + w, cx + cw), y2 = std::min(y + h, cy + ch);
+    x = std::max(x, cx);
+    y = std::max(y, cy);
+    w = x2 - x;
+    h = y2 - y;
+}
+
+void Application::touchRecord(View* view, float x, float y, float w, float h, int key, bool scroll)
+{
+    if (!Application::touchClips.empty())
+    {
+        const TouchRect& c = Application::touchClips.back();
+        touchRecortar(x, y, w, h, c.x, c.y, c.w, c.h);
+    }
+    if (w <= 0.0f || h <= 0.0f)
+        return;
+    Application::touchRectsNext.push_back({ view, x, y, w, h, key, scroll });
+}
+
+void Application::touchPushClip(float x, float y, float w, float h)
+{
+    if (!Application::touchClips.empty())
+    {
+        const TouchRect& c = Application::touchClips.back();
+        touchRecortar(x, y, w, h, c.x, c.y, c.w, c.h);
+    }
+    Application::touchClips.push_back({ nullptr, x, y, w, h, -1, false });
+}
+
+void Application::touchPopClip()
+{
+    if (!Application::touchClips.empty())
+        Application::touchClips.pop_back();
+}
+
+void Application::handleTouch(bool down, float x, float y)
+{
+    static bool held = false, valid = false, dragging = false;
+    static float sx = 0, sy = 0, lx = 0, ly = 0, scrollStart = 0;
+    static ScrollView* scroll = nullptr;
+    static View* target       = nullptr;
+    static int hintKey        = -1;
+    static unsigned long gen  = 0;
+    const float holgura       = 18.0f; // px antes de que un toque pase a ser arrastre
+
+    if (down && !held)
+    {
+        held     = true;
+        dragging = false;
+        sx = lx = x;
+        sy = ly = y;
+        Application::touchStartX = x;
+        Application::touchStartY = y;
+        scroll  = nullptr;
+        target  = nullptr;
+        hintKey = -1;
+        gen     = View::touchViewsDestroyed;
+
+        View* top = Application::viewStack.empty() ? nullptr : Application::viewStack.back();
+        valid     = top && top == Application::touchTop && gen == Application::touchGen && Application::blockInputsTokens == 0;
+        if (!valid)
+            return;
+
+        // Lo último registrado es lo que está encima
+        for (auto it = Application::touchRects.rbegin(); it != Application::touchRects.rend(); ++it)
+        {
+            if (x < it->x || y < it->y || x >= it->x + it->w || y >= it->y + it->h)
+                continue;
+            if (it->scroll)
+            {
+                if (!scroll)
+                    scroll = static_cast<ScrollView*>(it->view);
+            }
+            else if (!target && hintKey < 0)
+            {
+                if (it->key >= 0)
+                    hintKey = it->key;
+                else
+                    target = it->view;
+            }
+        }
+        if (scroll)
+            scrollStart = scroll->getScrollY();
+        return;
+    }
+
+    if (down && held)
+    {
+        lx = x;
+        ly = y;
+        if (!valid || gen != View::touchViewsDestroyed)
+        {
+            valid = false;
+            return;
+        }
+        if (!dragging && (fabsf(y - sy) > holgura || fabsf(x - sx) > holgura))
+            dragging = true;
+        if (dragging)
+        {
+            if (scroll)
+                scroll->touchScrollTo(scrollStart, y - sy);
+            else if (target)
+                target->onTouchDrag(x - sx, y - sy, false);
+        }
+        return;
+    }
+
+    if (!down && held)
+    {
+        held = false;
+        if (!valid || gen != View::touchViewsDestroyed || Application::blockInputsTokens != 0)
+            return;
+
+        if (dragging)
+        {
+            if (!scroll && target)
+                target->onTouchDrag(lx - sx, ly - sy, true);
+            return;
+        }
+
+        if (hintKey >= 0)
+        {
+            Application::onGamepadButtonPressed((char)hintKey, false);
+            return;
+        }
+        if (!target)
+            return;
+
+        if (Application::currentFocus != target)
+        {
+            Application::focusFromTouch = true;
+            Application::giveFocus(target);
+            Application::focusFromTouch = false;
+        }
+        if (target->onTouchTap(sx, sy))
+            return;
+        Application::onGamepadButtonPressed(GLFW_GAMEPAD_BUTTON_A, false);
+    }
+}
+
+
 View* Application::getCurrentFocus()
 {
     return Application::currentFocus;
@@ -599,11 +760,21 @@ void Application::frame()
     if (Application::background)
         Application::background->frame(&frameContext);
 
+    Application::touchRectsNext.clear();
+    Application::touchClips.clear();
+
     for (size_t i = 0; i < viewsToDraw.size(); i++)
     {
         View* view = viewsToDraw[viewsToDraw.size() - 1 - i];
+        // Táctil: solo la vista de arriba (la que tiene el foco) recibe toques
+        Application::touchRecording = (i == viewsToDraw.size() - 1);
         view->frame(&frameContext);
+        Application::touchRecording = false;
     }
+
+    Application::touchRects.swap(Application::touchRectsNext);
+    Application::touchTop = viewsToDraw.empty() ? nullptr : viewsToDraw[0];
+    Application::touchGen = View::touchViewsDestroyed;
 
     // Framerate counter
     if (Application::framerateCounter)

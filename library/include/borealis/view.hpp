@@ -178,6 +178,42 @@ class View
     }
 
   public:
+    // Táctil (OQB). touchKey: botón que manda al tocar la vista (las ayudas de abajo).
+    int touchKey = -1;
+    /* Pantallas dibujadas a mano: en draw() vacían touchZones y anotan cada cosa
+       tocable con lo que hace. Un toque fuera de todas no hace nada. */
+    struct TouchZone
+    {
+        float x, y, w, h;
+        std::function<void()> fn;
+    };
+    std::vector<TouchZone> touchZones;
+    void touchZone(float x, float y, float w, float h, std::function<void()> fn)
+    {
+        this->touchZones.push_back({ x, y, w, h, std::move(fn) });
+    }
+
+    // Un toque sobre la vista (que ya tiene el foco); true si lo resolvió (si no: A).
+    virtual bool onTouchTap(float x, float y)
+    {
+        if (this->touchZones.empty())
+            return false;
+        for (auto it = this->touchZones.rbegin(); it != this->touchZones.rend(); ++it)
+        {
+            if (x >= it->x && y >= it->y && x < it->x + it->w && y < it->y + it->h)
+            {
+                std::function<void()> fn = it->fn; // puede cerrar la vista
+                fn();
+                return true;
+            }
+        }
+        return true;
+    }
+    // Arrastre fuera de una lista con scroll: dx/dy desde que empezó; fin al soltar.
+    virtual bool onTouchDrag(float dx, float dy, bool fin) { return false; }
+    // Cuenta las vistas destruidas: un toque con vistas de un cuadro viejo se descarta.
+    inline static unsigned long touchViewsDestroyed = 0;
+
     void setBoundaries(int x, int y, unsigned width, unsigned height);
 
     void setBackground(ViewBackground background);

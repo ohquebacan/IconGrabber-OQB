@@ -129,6 +129,12 @@ bool SidebarItem::onClick()
     return true;
 }
 
+bool SidebarItem::onTouchTap(float x, float y)
+{
+    Application::giveFocus(this);
+    return true;
+}
+
 void SidebarItem::setActive(bool active)
 {
     this->active = active;
